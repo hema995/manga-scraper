@@ -1,0 +1,133 @@
+{
+  "name": "bato-lunar-importer",
+  "version": "1.0.0",
+  "description": "Automated manga importer from Bato.ing to Lunar Anime",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "nodemon server.js",
+    "import": "node import-cli.js"
+  },
+  "keywords": [
+    "manga",
+    "bato",
+    "lunar",
+    "anime",
+    "scraper"
+  ],
+  "author": "Your Name",
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.18.2",
+    "axios": "^1.6.2",
+    "cheerio": "^1.0.0-rc.12",
+    "jszip": "^3.10.1",
+    "form-data": "^4.0.0",
+    "cors": "^2.8.5"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.2"
+  }
+}
+
+/*
+============================================
+📦 INSTALLATION GUIDE
+============================================
+
+1. Install Node.js (v16 or higher)
+   Download from: https://nodejs.org/
+
+2. Create project folder:
+   mkdir bato-lunar-importer
+   cd bato-lunar-importer
+
+3. Create files:
+   - server.js (the main backend code)
+   - package.json (this file)
+   - import-cli.js (CLI script below)
+
+4. Install dependencies:
+   npm install
+
+5. Start the server:
+   npm start
+
+6. Test the API:
+   http://localhost:3000/api/bato/completed?lang=en&page=1
+
+============================================
+🚀 USAGE
+============================================
+
+Option 1: Use API endpoints
+----------------------------
+curl http://localhost:3000/api/bato/completed?lang=en&page=1
+curl http://localhost:3000/api/bato/manga/214563
+curl -X POST http://localhost:3000/api/import/start \
+  -H "Content-Type: application/json" \
+  -d '{"language":"en","maxPages":5}'
+
+Option 2: Use CLI script
+----------------------------
+npm run import -- --lang=en --pages=5
+
+Option 3: Connect to React frontend
+----------------------------
+The React app will connect to http://localhost:3000
+
+============================================
+⚙️ CONFIGURATION
+============================================
+
+Edit server.js to change:
+- BATO_DOMAIN: Change domain if bato.ing is blocked
+- TOKEN: Your Lunar Anime API token
+- USER_AGENT: Browser user agent string
+
+============================================
+🔧 TROUBLESHOOTING
+============================================
+
+Issue: CORS errors
+Solution: Server has cors() enabled
+
+Issue: AES decryption fails
+Solution: Check batoPass and batoWord extraction
+
+Issue: Images fail to download
+Solution: Add more image CDN domains to fix
+
+Issue: Upload to Lunar fails
+Solution: Verify TOKEN is valid and not expired
+
+============================================
+📊 API ENDPOINTS
+============================================
+
+GET /api/bato/completed?lang=en&page=1
+  → Get list of completed manga
+
+GET /api/bato/manga/:id
+  → Get manga details and chapters
+
+GET /api/bato/chapter/:id/images
+  → Get chapter images (decrypted)
+
+POST /api/bato/create-zip
+  Body: { chapters: ["id1", "id2"] }
+  → Download chapters and create ZIP
+
+GET /api/lunar/check/:slug
+  → Check if manga exists on Lunar
+
+POST /api/lunar/upload
+  Body: { metadata, zipBuffer }
+  → Upload manga to Lunar
+
+POST /api/import/start
+  Body: { language: "en", maxPages: 5 }
+  → Start complete import process
+
+============================================
+*/

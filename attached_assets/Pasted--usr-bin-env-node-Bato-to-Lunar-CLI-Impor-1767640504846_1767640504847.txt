@@ -1,0 +1,310 @@
+#!/usr/bin/env node
+
+// ============================================
+// Bato to Lunar - CLI Import Tool
+// Usage: node import-cli.js --lang=en --pages=5
+// ============================================
+
+const axios = require('axios');
+const fs = require('fs').promises;
+const path = require('path');
+
+// Parse command line arguments
+const args = process.argv.slice(2).reduce((acc, arg) => {
+  const [key, value] = arg.replace('--', '').split('=');
+  acc[key] = value || true;
+  return acc;
+}, {});
+
+const CONFIG = {
+  SERVER_URL: 'http://localhost:3000',
+  LANGUAGE: args.lang || 'en',
+  MAX_PAGES: parseInt(args.pages || '5'),
+  OUTPUT_DIR: args.output || './output',
+  DELAY_MANGA: 3000,  // 3 seconds between manga
+  DELAY_PAGE: 5000,   // 5 seconds between pages
+};
+
+// Colors for console
+const colors = {
+  reset: '\x1b[0m',
+  red: '\x1b[31m',
+  green: '\x1b[32m',
+  yellow: '\x1b[33m',
+  blue: '\x1b[34m',
+  magenta: '\x1b[35m',
+  cyan: '\x1b[36m',
+};
+
+function log(message, color = 'reset') {
+  console.log(`${colors[color]}${message}${colors.reset}`);
+}
+
+function logBox(title, data) {
+  console.log('\n' + '═'.repeat(60));
+  log(title, 'cyan');
+  console.log('═'.repeat(60));
+  if (typeof data === 'object') {
+    console.log(JSON.stringify(data, null, 2));
+  } else {
+    console.log(data);
+  }
+  console.log('═'.repeat(60) + '\n');
+}
+
+// ============================================
+// Main Import Function
+// ============================================
+async function importManga() {
+  const stats = {
+    total: 0,
+    success: 0,
+    failed: 0,
+    skipped: 0,
+    errors: [],
+    startTime: Date.now(),
+  };
+
+  const reportFile = path.join(CONFIG.OUTPUT_DIR, `import-report-${Date.now()}.json`);
+
+  try {
+    // Create output directory
+    await fs.mkdir(CONFIG.OUTPUT_DIR, { recursive: true });
+
+    logBox('🚀 BATO TO LUNAR IMPORT STARTED', {
+      language: CONFIG.LANGUAGE,
+      maxPages: CONFIG.MAX_PAGES,
+      outputDir: CONFIG.OUTPUT_DIR,
+    });
+
+    // Check server
+    try {
+      await axios.get(`${CONFIG.SERVER_URL}/api/bato/completed?lang=${CONFIG.LANGUAGE}&page=1`);
+      log('✅ Server is running', 'green');
+    } catch (error) {
+      log('❌ Server is not running. Please start it first:', 'red');
+      log('   npm start', 'yellow');
+      process.exit(1);
+    }
+
+    // Process each page
+    for (let page = 1; page <= CONFIG.MAX_PAGES; page++) {
+      log(`\n${'─'.repeat(60)}`, 'blue');
+      log(`📄 PROCESSING PAGE ${page}/${CONFIG.MAX_PAGES}`, 'blue');
+      log('─'.repeat(60), 'blue');
+
+      try {
+        // Fetch manga list
+        const listRes = await axios.get(
+          `${CONFIG.SERVER_URL}/api/bato/completed?lang=${CONFIG.LANGUAGE}&page=${page}`
+        );
+
+        if (!listRes.data.success || listRes.data.count === 0) {
+          log('⚠️  No more manga found. Stopping.', 'yellow');
+          break;
+        }
+
+        const mangaList = listRes.data.data;
+        stats.total += mangaList.length;
+
+        log(`Found ${mangaList.length} manga on this page`, 'cyan');
+
+        // Process each manga
+        for (let i = 0; i < mangaList.length; i++) {
+          const manga = mangaList[i];
+          
+          log(`\n[${i + 1}/${mangaList.length}] Processing: ${manga.title}`, 'magenta');
+
+          try {
+            // Check if exists
+            log('  → Checking if exists...', 'cyan');
+            const checkRes = await axios.get(
+              `${CONFIG.SERVER_URL}/api/lunar/check/${manga.slug}`
+            );
+
+            if (checkRes.data.exists) {
+              log('  ⏭️  Skipped: Already exists on Lunar', 'yellow');
+              stats.skipped++;
+              continue;
+            }
+
+            // Get manga details
+            log('  → Fetching details...', 'cyan');
+            const detailsRes = await axios.get(
+              `${CONFIG.SERVER_URL}/api/bato/manga/${manga.id}`
+            );
+
+            if (!detailsRes.data.success) {
+              throw new Error('Failed to get manga details');
+            }
+
+            const details = detailsRes.data.data;
+            const chapterIds = details.chapters.map(ch => ch.id);
+
+            log(`  → Found ${chapterIds.length} chapters`, 'cyan');
+            log('  → Downloading images...', 'cyan');
+
+            // Create ZIP
+            const zipRes = await axios.post(
+              `${CONFIG.SERVER_URL}/api/bato/create-zip`,
+              { chapters: chapterIds },
+              { 
+                responseType: 'arraybuffer',
+                timeout: 300000 // 5 minutes timeout
+              }
+            );
+
+            log('  → Uploading to Lunar...', 'cyan');
+
+            // Upload to Lunar
+            const uploadRes = await axios.post(
+              `${CONFIG.SERVER_URL}/api/lunar/upload`,
+              {
+                metadata: {
+                  slug: manga.slug,
+                  title: manga.title,
+                  altTitle: manga.altTitle,
+                  description: details.description,
+                  genres: manga.genres,
+                  language: CONFIG.LANGUAGE,
+                  upload_mode: 'multi_flat',
+                  state: 'completed'
+                },
+                zipBuffer: Buffer.from(zipRes.data).toString('base64')
+              },
+              { timeout: 300000 }
+            );
+
+            if (uploadRes.data.success) {
+              log('  ✅ SUCCESS!', 'green');
+              stats.success++;
+            } else {
+              throw new Error('Upload returned success: false');
+            }
+
+          } catch (error) {
+            const errorMsg = error.response?.data?.error || error.message;
+            log(`  ❌ FAILED: ${errorMsg}`, 'red');
+            stats.failed++;
+            stats.errors.push({
+              manga: manga.title,
+              slug: manga.slug,
+              error: errorMsg
+            });
+          }
+
+          // Delay between manga
+          if (i < mangaList.length - 1) {
+            await delay(CONFIG.DELAY_MANGA);
+          }
+        }
+
+      } catch (error) {
+        log(`❌ Page ${page} error: ${error.message}`, 'red');
+      }
+
+      // Delay between pages
+      if (page < CONFIG.MAX_PAGES) {
+        log(`\n⏳ Waiting ${CONFIG.DELAY_PAGE / 1000}s before next page...`, 'yellow');
+        await delay(CONFIG.DELAY_PAGE);
+      }
+    }
+
+    // Final report
+    const duration = Math.round((Date.now() - stats.startTime) / 1000);
+    stats.duration = duration;
+    stats.endTime = new Date().toISOString();
+
+    logBox('📊 IMPORT COMPLETED', {
+      total: stats.total,
+      success: stats.success,
+      failed: stats.failed,
+      skipped: stats.skipped,
+      duration: `${duration}s (${Math.round(duration / 60)}m)`,
+      successRate: `${Math.round((stats.success / stats.total) * 100)}%`
+    });
+
+    if (stats.errors.length > 0) {
+      log('\n⚠️  ERRORS:', 'red');
+      stats.errors.forEach((err, i) => {
+        console.log(`${i + 1}. ${err.manga}`);
+        console.log(`   Error: ${err.error}\n`);
+      });
+    }
+
+    // Save report
+    await fs.writeFile(reportFile, JSON.stringify(stats, null, 2));
+    log(`\n📄 Report saved to: ${reportFile}`, 'cyan');
+
+  } catch (error) {
+    log(`\n💥 FATAL ERROR: ${error.message}`, 'red');
+    console.error(error);
+    process.exit(1);
+  }
+}
+
+// ============================================
+// Utility Functions
+// ============================================
+function delay(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+// ============================================
+// Help Text
+// ============================================
+function showHelp() {
+  console.log(`
+╔════════════════════════════════════════════════════════════╗
+║         Bato to Lunar Anime - Import Tool                 ║
+╚════════════════════════════════════════════════════════════╝
+
+USAGE:
+  node import-cli.js [options]
+
+OPTIONS:
+  --lang=LANG       Language code (default: en)
+                    Examples: en, ar, zh, ja, ko, fr, es
+  
+  --pages=NUM       Maximum pages to process (default: 5)
+  
+  --output=DIR      Output directory for reports (default: ./output)
+  
+  --help            Show this help message
+
+EXAMPLES:
+  # Import English manga (first 5 pages)
+  node import-cli.js --lang=en --pages=5
+  
+  # Import Arabic manga (first 10 pages)
+  node import-cli.js --lang=ar --pages=10
+  
+  # Import with custom output directory
+  node import-cli.js --lang=en --output=./reports
+
+NOTES:
+  - Make sure the server is running first (npm start)
+  - Large imports may take several hours
+  - Check the output directory for detailed reports
+  - Press Ctrl+C to stop at any time
+
+SUPPORTED LANGUAGES:
+  en (English), ar (العربية), zh (中文), ja (日本語),
+  ko (한국어), fr (Français), es (Español), and more...
+  `);
+  process.exit(0);
+}
+
+// ============================================
+// Start
+// ============================================
+if (args.help || args.h) {
+  showHelp();
+}
+
+log('\n🚀 Starting Bato to Lunar Import Tool...', 'cyan');
+importManga().catch(error => {
+  log(`\n💥 Fatal Error: ${error.message}`, 'red');
+  console.error(error);
+  process.exit(1);
+});

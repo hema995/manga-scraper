@@ -1,0 +1,385 @@
+# 🚀 دليل التثبيت والتشغيل الكامل
+## نظام استيراد المانجا من Bato.ing إلى Lunar Anime
+
+---
+
+## 📋 المتطلبات الأساسية
+
+### 1. تثبيت Node.js
+```bash
+# تحميل من الموقع الرسمي
+https://nodejs.org/
+# اختر النسخة LTS (حالياً v20 أو أعلى)
+```
+
+### 2. التحقق من التثبيت
+```bash
+node --version
+# يجب أن يظهر: v20.x.x أو أعلى
+
+npm --version
+# يجب أن يظهر: v10.x.x أو أعلى
+```
+
+---
+
+## 🔧 خطوات التثبيت
+
+### 1. إنشاء المشروع
+```bash
+# إنشاء مجلد المشروع
+mkdir bato-lunar-importer
+cd bato-lunar-importer
+
+# إنشاء الملفات الأساسية
+touch server.js
+touch import-cli.js
+touch package.json
+```
+
+### 2. نسخ الأكواد
+قم بنسخ الأكواد التالية إلى الملفات المطلوبة:
+- ✅ `server.js` ← الكود الأول (Backend)
+- ✅ `package.json` ← الكود الثاني (Dependencies)
+- ✅ `import-cli.js` ← الكود الثالث (CLI Tool)
+
+### 3. تثبيت المكتبات
+```bash
+npm install
+```
+
+سيتم تثبيت:
+- `express` - السيرفر
+- `axios` - طلبات HTTP
+- `cheerio` - تحليل HTML
+- `jszip` - إنشاء ملفات ZIP
+- `form-data` - رفع الملفات
+- `cors` - تجاوز CORS
+
+---
+
+## ▶️ التشغيل
+
+### الطريقة 1: تشغيل السيرفر
+```bash
+# تشغيل السيرفر
+npm start
+
+# السيرفر سيعمل على
+http://localhost:3000
+```
+
+### الطريقة 2: استخدام CLI مباشرة
+```bash
+# استيراد مانجا إنجليزية (5 صفحات)
+node import-cli.js --lang=en --pages=5
+
+# استيراد مانجا عربية (10 صفحات)
+node import-cli.js --lang=ar --pages=10
+
+# استيراد مع تحديد مجلد التقارير
+node import-cli.js --lang=en --pages=3 --output=./reports
+```
+
+---
+
+## 🎯 استخدام الـ API
+
+### 1. جلب قائمة المانجا المكتملة
+```bash
+curl "http://localhost:3000/api/bato/completed?lang=en&page=1"
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "page": 1,
+  "count": 60,
+  "data": [
+    {
+      "id": "214563",
+      "title": "I'd rather marry a spirit tablet",
+      "slug": "spirit-tablet-marriage",
+      "coverUrl": "https://...",
+      "genres": ["Historical", "Romance"]
+    }
+  ]
+}
+```
+
+### 2. جلب تفاصيل مانجا محددة
+```bash
+curl "http://localhost:3000/api/bato/manga/214563"
+```
+
+### 3. جلب صور فصل (مع فك التشفير)
+```bash
+curl "http://localhost:3000/api/bato/chapter/4030761/images"
+```
+
+### 4. التحقق من وجود مانجا في Lunar
+```bash
+curl "http://localhost:3000/api/lunar/check/spirit-tablet-marriage"
+```
+
+### 5. بدء الاستيراد التلقائي
+```bash
+curl -X POST "http://localhost:3000/api/import/start" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "language": "en",
+    "maxPages": 5
+  }'
+```
+
+---
+
+## 🌐 اللغات المدعومة
+
+| الكود | اللغة | الكود | اللغة |
+|------|-------|------|-------|
+| `en` | English | `ar` | العربية |
+| `zh` | 中文 | `ja` | 日本語 |
+| `ko` | 한국어 | `fr` | Français |
+| `es` | Español | `de` | Deutsch |
+| `it` | Italiano | `pt` | Português |
+| `ru` | Русский | `tr` | Türkçe |
+
+---
+
+## 📊 مثال على التشغيل
+
+```bash
+$ node import-cli.js --lang=en --pages=2
+
+🚀 Starting Bato to Lunar Import Tool...
+
+════════════════════════════════════════════════════════════
+🚀 BATO TO LUNAR IMPORT STARTED
+════════════════════════════════════════════════════════════
+{
+  "language": "en",
+  "maxPages": 2,
+  "outputDir": "./output"
+}
+════════════════════════════════════════════════════════════
+
+✅ Server is running
+
+────────────────────────────────────────────────────────────
+📄 PROCESSING PAGE 1/2
+────────────────────────────────────────────────────────────
+Found 60 manga on this page
+
+[1/60] Processing: I'd rather marry a spirit tablet
+  → Checking if exists...
+  ⏭️  Skipped: Already exists on Lunar
+
+[2/60] Processing: Another Manga Title
+  → Checking if exists...
+  → Fetching details...
+  → Found 23 chapters
+  → Downloading images...
+  → Uploading to Lunar...
+  ✅ SUCCESS!
+
+...
+
+════════════════════════════════════════════════════════════
+📊 IMPORT COMPLETED
+════════════════════════════════════════════════════════════
+{
+  "total": 120,
+  "success": 85,
+  "failed": 5,
+  "skipped": 30,
+  "duration": "3600s (60m)",
+  "successRate": "71%"
+}
+════════════════════════════════════════════════════════════
+
+📄 Report saved to: ./output/import-report-1736453789123.json
+```
+
+---
+
+## ⚙️ إعدادات متقدمة
+
+### تغيير النطاق (Domain)
+إذا كان `bato.ing` محجوباً، قم بتعديل `server.js`:
+
+```javascript
+const CONFIG = {
+  BATO_DOMAIN: 'xbato.com', // أو أي نطاق آخر
+  // ...
+};
+```
+
+### تغيير التأخير بين الطلبات
+في `import-cli.js`:
+
+```javascript
+const CONFIG = {
+  DELAY_MANGA: 5000,  // 5 ثواني بين كل مانجا
+  DELAY_PAGE: 10000,  // 10 ثواني بين كل صفحة
+};
+```
+
+### زيادة Timeout
+في `server.js`:
+
+```javascript
+axios.get(url, {
+  timeout: 60000, // 60 ثانية
+  // ...
+});
+```
+
+---
+
+## 🔍 حل المشاكل
+
+### Problem: Server not starting
+```bash
+# التحقق من المنفذ
+lsof -i :3000
+
+# إيقاف العملية
+kill -9 <PID>
+
+# أو تغيير المنفذ في server.js
+const PORT = 8080;
+```
+
+### Problem: CORS errors
+السيرفر يحتوي بالفعل على `cors()`. إذا استمرت المشكلة:
+
+```javascript
+app.use(cors({
+  origin: '*',
+  credentials: true
+}));
+```
+
+### Problem: AES decryption fails
+تأكد من أن صفحة الفصل تحتوي على:
+- `const imgHttps = [...]`
+- `batoPass = "..."`
+- `batoWord = "..."`
+
+### Problem: Images fail to download
+جرب نطاقات الصور المختلفة:
+
+```javascript
+function fixImageUrl(url) {
+  return url
+    .replace(/\/\/k(\d*\.)/, '//n$1')
+    .replace(/\/\/n(\d*\.)/, '//m$1'); // بديل
+}
+```
+
+### Problem: Upload to Lunar fails
+تحقق من:
+1. التوكن صالح ولم ينته
+2. حجم ZIP أقل من حد Lunar
+3. الـ metadata بالصيغة الصحيحة
+
+---
+
+## 📁 هيكل المشروع
+
+```
+bato-lunar-importer/
+├── server.js           # Backend API
+├── import-cli.js       # CLI Tool
+├── package.json        # Dependencies
+├── output/             # Reports (auto-created)
+│   └── import-report-*.json
+└── node_modules/       # Installed packages
+```
+
+---
+
+## 🚨 ملاحظات هامة
+
+### 1. الاستخدام القانوني
+- هذا النظام للاستخدام الشخصي فقط
+- احترم حقوق الناشرين والفنانين
+- لا تستخدمه لأغراض تجارية
+
+### 2. الأداء
+- استيراد 100 مانجا قد يستغرق **2-3 ساعات**
+- كل فصل يحتوي على 20-100 صورة تقريباً
+- اترك السكريبت يعمل في الخلفية
+
+### 3. معدل الطلبات
+- السكريبت يتضمن تأخيرات لتجنب الحظر
+- لا تقلل التأخير عن 2 ثانية
+- استخدم VPN إذا لزم الأمر
+
+### 4. حفظ التقدم
+- التقارير تُحفظ في `./output/`
+- يمكنك إيقاف السكريبت واستكماله لاحقاً
+- المانجا المُستوردة تُتخطى تلقائياً
+
+---
+
+## 🎉 نصائح للاستخدام الأمثل
+
+### 1. ابدأ بصفحة واحدة للاختبار
+```bash
+node import-cli.js --lang=en --pages=1
+```
+
+### 2. استخدم screen/tmux للتشغيل في الخلفية
+```bash
+# Linux/Mac
+screen -S bato-import
+node import-cli.js --lang=en --pages=10
+# اضغط Ctrl+A ثم D للخروج
+
+# العودة
+screen -r bato-import
+```
+
+### 3. راقب استخدام القرص
+```bash
+# التحقق من المساحة
+df -h
+
+# كل مانجا تحتاج ~50-200 MB
+```
+
+### 4. استخدم قاعدة بيانات (اختياري)
+لحفظ قائمة المانجا المُستوردة، أضف:
+```javascript
+const importedMangas = new Set();
+// حفظ في ملف JSON
+```
+
+---
+
+## 📞 الدعم
+
+إذا واجهت مشاكل:
+1. تحقق من سجلات الأخطاء في Console
+2. راجع ملف التقرير في `./output/`
+3. تأكد من صلاحية التوكن
+4. جرب نطاق Bato آخر
+
+---
+
+## ✅ الخلاصة
+
+الآن لديك نظام كامل لاستيراد المانجا! اتبع الخطوات التالية:
+
+1. ✅ تثبيت Node.js
+2. ✅ نسخ الأكواد
+3. ✅ تشغيل `npm install`
+4. ✅ تشغيل `npm start`
+5. ✅ تشغيل `node import-cli.js --lang=en --pages=5`
+6. ✅ انتظر اكتمال العملية
+7. ✅ تحقق من Lunar Anime
+
+**🎊 مبروك! مكتبتك ستمتلئ بالمانجا تلقائياً!**

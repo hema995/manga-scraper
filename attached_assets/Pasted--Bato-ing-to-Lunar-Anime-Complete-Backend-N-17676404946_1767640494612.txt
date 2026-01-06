@@ -1,0 +1,544 @@
+// ============================================
+// Bato.ing to Lunar Anime - Complete Backend
+// Node.js + Express + Axios + JSZip + Crypto
+// ============================================
+
+const express = require('express');
+const axios = require('axios');
+const cheerio = require('cheerio');
+const JSZip = require('jszip');
+const crypto = require('crypto');
+const FormData = require('form-data');
+const cors = require('cors');
+
+const app = express();
+app.use(cors());
+app.use(express.json());
+
+// ============================================
+// Configuration
+// ============================================
+const CONFIG = {
+  BATO_DOMAIN: 'bato.ing',
+  LUNAR_API: 'https://api3.lunaranime.ru/api/manga/upload',
+  LUNAR_CHECK_API: 'https://api3.lunaranime.ru/api/manga/upload/check',
+  TOKEN: 'eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmZDY4OTJjMS1iODliLTRlYmUtODM4MC1iNDBiM2U5ZDg3YmEiLCJleHAiOjE3NzAxMDI5MzEsImlhdCI6MTc2NzUxMDkzMSwicm9sZSI6ImFkbWlufG1hbmdhIn0.U3dRdLIqZdq9UZw9zLkqASwXLtfuXRc9zrOEiUZPgpA',
+  USER_AGENT: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+};
+
+// ============================================
+// AES Decryption (from Bato images)
+// ============================================
+function decryptAES(encrypted, password) {
+  try {
+    const cipherData = Buffer.from(encrypted, 'base64');
+    const saltData = cipherData.slice(8, 16);
+    
+    // Generate Key and IV using EVP_BytesToKey algorithm
+    const { key, iv } = generateKeyAndIV(32, 16, 1, saltData, password);
+    
+    const encryptedData = cipherData.slice(16);
+    const decipher = crypto.createDecipheriv('aes-256-cbc', key, iv);
+    
+    let decrypted = decipher.update(encryptedData);
+    decrypted = Buffer.concat([decrypted, decipher.final()]);
+    
+    return decrypted.toString('utf8');
+  } catch (error) {
+    console.error('AES Decryption Error:', error);
+    return null;
+  }
+}
+
+function generateKeyAndIV(keyLength, ivLength, iterations, salt, password) {
+  const md5 = (data) => crypto.createHash('md5').update(data).digest();
+  
+  const digestLength = 16; // MD5 digest length
+  const requiredLength = keyLength + ivLength;
+  const generatedData = Buffer.alloc(requiredLength);
+  
+  let generatedLength = 0;
+  let previousDigest = Buffer.alloc(0);
+  
+  while (generatedLength < requiredLength) {
+    let hash = Buffer.concat([previousDigest, Buffer.from(password), salt]);
+    
+    for (let i = 0; i < iterations; i++) {
+      hash = md5(hash);
+    }
+    
+    hash.copy(generatedData, generatedLength);
+    previousDigest = hash;
+    generatedLength += digestLength;
+  }
+  
+  return {
+    key: generatedData.slice(0, keyLength),
+    iv: generatedData.slice(keyLength, keyLength + ivLength)
+  };
+}
+
+// ============================================
+// Fetch Completed Manga List
+// ============================================
+app.get('/api/bato/completed', async (req, res) => {
+  const { lang = 'en', page = 1 } = req.query;
+  
+  try {
+    const url = `https://${CONFIG.BATO_DOMAIN}/browse?sort=update.za&release=completed&langs=${lang}&page=${page}`;
+    
+    const response = await axios.get(url, {
+      headers: { 'User-Agent': CONFIG.USER_AGENT }
+    });
+    
+    const $ = cheerio.load(response.data);
+    const mangaList = [];
+    
+    $('#series-list > div').each((i, elem) => {
+      const $elem = $(elem);
+      const $link = $elem.find('a').first();
+      const href = $link.attr('href');
+      
+      if (!href) return;
+      
+      const id = href.split('/')[2].split('-')[0];
+      const title = $elem.find('.item-title').text().trim();
+      const altTitle = $elem.find('.item-alias').text().trim();
+      const coverUrl = $elem.find('img').attr('src');
+      const genres = [];
+      
+      $elem.find('.item-genre span').each((j, genre) => {
+        genres.push($(genre).text().trim());
+      });
+      
+      mangaList.push({
+        id,
+        title,
+        altTitle,
+        slug: generateSlug(title),
+        url: href,
+        coverUrl: fixImageUrl(coverUrl),
+        genres,
+        state: 'completed'
+      });
+    });
+    
+    res.json({
+      success: true,
+      page: parseInt(page),
+      count: mangaList.length,
+      data: mangaList
+    });
+    
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      error: error.message
+    });
+  }
+});
+
+// ============================================
+// Get Manga Details and Chapters
+// ============================================
+app.get('/api/bato/manga/:id', async (req, res) => {
+  const { id } = req.params;
+  
+  try {
+    const url = `https://${CONFIG.BATO_DOMAIN}/title/${id}`;
+    
+    const response = await axios.get(url, {
+      headers: { 'User-Agent': CONFIG.USER_AGENT }
+    });
+    
+    const $ = cheerio.load(response.data);
+    const details = $('#mainer .detail-set');
+    
+    const title = $('h3.item-title').text().trim();
+    const description = $('#limit-height-body-summary .limit-html').html();
+    const coverUrl = details.find('img').attr('src');
+    
+    const chapters = [];
+    $('.episode-list .main > div').each((i, elem) => {
+      const $elem = $(elem);
+      const $link = $elem.find('a.chapt');
+      
+      if (!$link.length) return;
+      
+      const chapterUrl = $link.attr('href');
+      const chapterTitle = $link.text().trim();
+      const chapterId = chapterUrl.split('/')[4].split('-')[0];
+      
+      chapters.push({
+        id: chapterId,
+        number: chapters.length + 1,
+        title: chapterTitle,
+        url: chapterUrl
+      });
+    });
+    
+    res.json({
+      success: true,
+      data: {
+        id,
+        title,
+        description,
+        coverUrl: fixImageUrl(coverUrl),
+        chapters: chapters.reverse() // من الأقدم للأحدث
+      }
+    });
+    
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      error: error.message
+    });
+  }
+});
+
+// ============================================
+// Get Chapter Images (with AES decryption)
+// ============================================
+app.get('/api/bato/chapter/:id/images', async (req, res) => {
+  const { id } = req.params;
+  
+  try {
+    const url = `https://${CONFIG.BATO_DOMAIN}/title/${id}`;
+    
+    const response = await axios.get(url, {
+      headers: { 'User-Agent': CONFIG.USER_AGENT }
+    });
+    
+    const html = response.data;
+    
+    // Extract images array
+    const imgHttpsMatch = html.match(/const imgHttps\s*=\s*(\[.*?\]);/s);
+    if (!imgHttpsMatch) {
+      throw new Error('Cannot find images array');
+    }
+    
+    const images = JSON.parse(imgHttpsMatch[1]);
+    
+    // Extract encryption data
+    const batoPassMatch = html.match(/batoPass\s*=\s*"([^"]+)"/);
+    const batoWordMatch = html.match(/batoWord\s*=\s*"([^"]+)"/);
+    
+    if (!batoPassMatch || !batoWordMatch) {
+      throw new Error('Cannot find encryption keys');
+    }
+    
+    const batoPass = batoPassMatch[1];
+    const batoWord = batoWordMatch[1];
+    
+    // Decrypt password (eval the JavaScript)
+    const password = eval(batoPass);
+    
+    // Decrypt args
+    const argsDecrypted = decryptAES(batoWord, password);
+    const args = JSON.parse(argsDecrypted);
+    
+    // Build final image URLs
+    const imageUrls = images.map((url, index) => {
+      const fixedUrl = fixImageUrl(url);
+      return args.length > 0 ? `${fixedUrl}?${args[index]}` : fixedUrl;
+    });
+    
+    res.json({
+      success: true,
+      count: imageUrls.length,
+      images: imageUrls
+    });
+    
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      error: error.message
+    });
+  }
+});
+
+// ============================================
+// Download and Create ZIP
+// ============================================
+app.post('/api/bato/create-zip', async (req, res) => {
+  const { chapters } = req.body; // Array of chapter IDs
+  
+  try {
+    const zip = new JSZip();
+    
+    for (let i = 0; i < chapters.length; i++) {
+      const chapterId = chapters[i];
+      
+      // Get chapter images
+      const imagesRes = await axios.get(
+        `http://localhost:3000/api/bato/chapter/${chapterId}/images`
+      );
+      
+      if (!imagesRes.data.success) continue;
+      
+      const images = imagesRes.data.images;
+      const chapterFolder = zip.folder(`chapter_${i + 1}`);
+      
+      // Download each image
+      for (let j = 0; j < images.length; j++) {
+        try {
+          const imageRes = await axios.get(images[j], {
+            responseType: 'arraybuffer',
+            headers: {
+              'User-Agent': CONFIG.USER_AGENT,
+              'Referer': `https://${CONFIG.BATO_DOMAIN}/`
+            }
+          });
+          
+          const ext = images[j].split('.').pop().split('?')[0];
+          chapterFolder.file(`${j + 1}.${ext}`, imageRes.data);
+          
+        } catch (err) {
+          console.error(`Failed to download image ${j + 1}:`, err.message);
+        }
+      }
+    }
+    
+    // Generate ZIP
+    const zipBuffer = await zip.generateAsync({ type: 'nodebuffer' });
+    
+    res.set({
+      'Content-Type': 'application/zip',
+      'Content-Disposition': 'attachment; filename=manga.zip'
+    });
+    
+    res.send(zipBuffer);
+    
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      error: error.message
+    });
+  }
+});
+
+// ============================================
+// Upload to Lunar Anime
+// ============================================
+app.post('/api/lunar/upload', async (req, res) => {
+  const { metadata, zipBuffer } = req.body;
+  
+  try {
+    const form = new FormData();
+    form.append('metadata', JSON.stringify(metadata));
+    form.append('zip', Buffer.from(zipBuffer, 'base64'), {
+      filename: `${metadata.slug}.zip`,
+      contentType: 'application/zip'
+    });
+    
+    const response = await axios.post(CONFIG.LUNAR_API, form, {
+      headers: {
+        ...form.getHeaders(),
+        'Authorization': CONFIG.TOKEN,
+        'Origin': 'https://lunaranime.ru/'
+      },
+      maxContentLength: Infinity,
+      maxBodyLength: Infinity
+    });
+    
+    res.json({
+      success: true,
+      data: response.data
+    });
+    
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      error: error.response?.data || error.message
+    });
+  }
+});
+
+// ============================================
+// Check if Manga Exists
+// ============================================
+app.get('/api/lunar/check/:slug', async (req, res) => {
+  const { slug } = req.params;
+  
+  try {
+    const response = await axios.get(
+      `${CONFIG.LUNAR_CHECK_API}?slug=${slug}`,
+      {
+        headers: {
+          'Authorization': CONFIG.TOKEN,
+          'Origin': 'https://lunaranime.ru/'
+        }
+      }
+    );
+    
+    res.json({
+      success: true,
+      exists: response.data.exists === true
+    });
+    
+  } catch (error) {
+    res.json({
+      success: true,
+      exists: false
+    });
+  }
+});
+
+// ============================================
+// Complete Import Process
+// ============================================
+app.post('/api/import/start', async (req, res) => {
+  const { language = 'en', maxPages = 5 } = req.body;
+  
+  // Start async process
+  (async () => {
+    const results = {
+      total: 0,
+      success: 0,
+      failed: 0,
+      skipped: 0,
+      errors: []
+    };
+    
+    try {
+      for (let page = 1; page <= maxPages; page++) {
+        console.log(`\n=== Processing Page ${page} ===`);
+        
+        // Get manga list
+        const listRes = await axios.get(
+          `http://localhost:3000/api/bato/completed?lang=${language}&page=${page}`
+        );
+        
+        if (!listRes.data.success || listRes.data.count === 0) break;
+        
+        const mangaList = listRes.data.data;
+        results.total += mangaList.length;
+        
+        for (const manga of mangaList) {
+          console.log(`\n--- Processing: ${manga.title} ---`);
+          
+          try {
+            // Check if exists
+            const checkRes = await axios.get(
+              `http://localhost:3000/api/lunar/check/${manga.slug}`
+            );
+            
+            if (checkRes.data.exists) {
+              console.log('⏭️  Skipped: Already exists');
+              results.skipped++;
+              continue;
+            }
+            
+            // Get details
+            const detailsRes = await axios.get(
+              `http://localhost:3000/api/bato/manga/${manga.id}`
+            );
+            
+            if (!detailsRes.data.success) {
+              throw new Error('Failed to get manga details');
+            }
+            
+            const details = detailsRes.data.data;
+            const chapterIds = details.chapters.map(ch => ch.id);
+            
+            console.log(`📥 Downloading ${chapterIds.length} chapters...`);
+            
+            // Create ZIP
+            const zipRes = await axios.post(
+              'http://localhost:3000/api/bato/create-zip',
+              { chapters: chapterIds },
+              { responseType: 'arraybuffer' }
+            );
+            
+            console.log('📤 Uploading to Lunar...');
+            
+            // Upload
+            const uploadRes = await axios.post(
+              'http://localhost:3000/api/lunar/upload',
+              {
+                metadata: {
+                  slug: manga.slug,
+                  title: manga.title,
+                  altTitle: manga.altTitle,
+                  description: details.description,
+                  genres: manga.genres,
+                  language: language,
+                  upload_mode: 'multi_flat',
+                  state: 'completed'
+                },
+                zipBuffer: zipRes.data.toString('base64')
+              }
+            );
+            
+            if (uploadRes.data.success) {
+              console.log('✅ Success!');
+              results.success++;
+            } else {
+              throw new Error('Upload failed');
+            }
+            
+          } catch (error) {
+            console.log(`❌ Failed: ${error.message}`);
+            results.failed++;
+            results.errors.push({
+              manga: manga.title,
+              error: error.message
+            });
+          }
+          
+          // Delay between manga
+          await new Promise(resolve => setTimeout(resolve, 3000));
+        }
+        
+        // Delay between pages
+        await new Promise(resolve => setTimeout(resolve, 5000));
+      }
+      
+      console.log('\n=== Import Complete ===');
+      console.log(JSON.stringify(results, null, 2));
+      
+    } catch (error) {
+      console.error('Fatal Error:', error);
+    }
+  })();
+  
+  res.json({
+    success: true,
+    message: 'Import process started in background'
+  });
+});
+
+// ============================================
+// Helper Functions
+// ============================================
+function generateSlug(title) {
+  return title
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .substring(0, 100);
+}
+
+function fixImageUrl(url) {
+  if (!url) return '';
+  return url.replace(/\/\/k(\d*\.)/, '//n$1');
+}
+
+// ============================================
+// Start Server
+// ============================================
+const PORT = 3000;
+app.listen(PORT, () => {
+  console.log(`🚀 Bato to Lunar Backend running on http://localhost:${PORT}`);
+  console.log('\nAvailable Endpoints:');
+  console.log('  GET  /api/bato/completed?lang=en&page=1');
+  console.log('  GET  /api/bato/manga/:id');
+  console.log('  GET  /api/bato/chapter/:id/images');
+  console.log('  POST /api/bato/create-zip');
+  console.log('  GET  /api/lunar/check/:slug');
+  console.log('  POST /api/lunar/upload');
+  console.log('  POST /api/import/start');
+});
+
+module.exports = app;
